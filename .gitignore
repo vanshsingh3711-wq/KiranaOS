@@ -1,0 +1,35 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js
+/.next/
+/out/
+
+# Production
+/build
+
+# Environment files
+.env
+.env*.local
+
+# Testing & Playwright
+/coverage
+/playwright-report
+/test-results
+
+# Logs & OS
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+
+# Uploads & Local Backups
+/storage/uploads/*
+!/storage/uploads/.gitkeep
+/storage/tenants/*
+!/storage/tenants/.gitkeep
+/backups/*
+!/backups/.gitkeep
+*.tsbuildinfo
