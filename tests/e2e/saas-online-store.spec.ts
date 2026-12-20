@@ -214,7 +214,8 @@ test.describe("Phase 9 Multi-Tenant SaaS & Online Store End-to-End Verification"
 
     await expect(customerPage).toHaveURL(/\/store\/ganesh-e2e-mart\/account/);
 
-    // Request OTP and sign in using Dev Preview OTP
+    // Switch to OTP tab, request OTP and sign in using Dev Preview OTP
+    await customerPage.getByRole("button", { name: "OTP", exact: true }).click();
     await customerPage.getByPlaceholder("9876543210").fill("9876543210");
     await customerPage.getByRole("button", { name: "Send OTP" }).click();
 
@@ -449,7 +450,7 @@ test.describe("Phase 9 Multi-Tenant SaaS & Online Store End-to-End Verification"
     ).toBe(false);
 
     await page.goto("/store/mobile-mart-e2e/account");
-    await expect(page.getByText("Sign in with Mobile OTP")).toBeVisible();
+    await expect(page.getByText("Sign in to Your Account")).toBeVisible();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth,

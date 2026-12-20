@@ -1929,14 +1929,15 @@ model StoreMembership {
 }
 
 model CustomerAccount {
-  id          String    @id @default(uuid()) @db.Uuid
-  phone       String    @unique @db.VarChar(32)
-  fullName    String?   @db.VarChar(120)
-  email       String?   @db.VarChar(160)
-  isActive    Boolean   @default(true)
-  lastLoginAt DateTime? @db.Timestamptz(6)
-  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+  id           String    @id @default(uuid()) @db.Uuid
+  phone        String    @unique @db.VarChar(32)
+  passwordHash String?   @db.VarChar(255)
+  fullName     String?   @db.VarChar(120)
+  email        String?   @db.VarChar(160)
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime? @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(6)
 
   sessions           CustomerSession[]
   addresses          CustomerAddress[]

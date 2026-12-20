@@ -3,6 +3,11 @@ import { cookies } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  hashPassword,
+  verifyDummyPassword,
+  verifyPassword,
+} from "@/modules/auth/password";
+import {
   generateNumericOtp,
   getOtpProvider,
   hashOtpCode,
@@ -15,6 +20,7 @@ import { normalizeIndianPhone } from "@/modules/whatsapp/whatsapp.service";
 import { prisma, type DbTransactionClient } from "@/shared/db/prisma";
 import { withTenantTx } from "@/shared/db/tenant-tx";
 import {
+  conflictError,
   forbiddenError,
   notFoundError,
   rateLimitedError,
@@ -69,7 +75,70 @@ export interface CustomerAuthContext {
   phone: string;
   fullName: string | null;
   email: string | null;
+  hasPassword: boolean;
 }
+
+const PASSWORD_RATE_WINDOW_MS = 15 * 60 * 1000;
+const PASSWORD_RATE_MAX_FAILURES = 8;
+const passwordFailureAttempts = new Map<string, number[]>();
+
+function getPasswordRateKey(phone: string, ipAddress?: string | null): string {
+  return `${phone}::${ipAddress ?? "unknown"}`;
+}
+
+export function assertCustomerPasswordRateLimit(phone: string, ipAddress?: string | null): void {
+  const cutoff = Date.now() - PASSWORD_RATE_WINDOW_MS;
+  const key = getPasswordRateKey(phone, ipAddress);
+  const recent = (passwordFailureAttempts.get(key) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= PASSWORD_RATE_MAX_FAILURES) {
+    throw rateLimitedError("Too many failed sign-in attempts. Please wait 15 minutes and try again.");
+  }
+}
+
+function recordCustomerPasswordFailure(phone: string, ipAddress?: string | null): void {
+  const now = Date.now();
+  const cutoff = now - PASSWORD_RATE_WINDOW_MS;
+  const key = getPasswordRateKey(phone, ipAddress);
+  const recent = (passwordFailureAttempts.get(key) ?? []).filter((ts) => ts > cutoff);
+  recent.push(now);
+  passwordFailureAttempts.set(key, recent);
+}
+
+function clearCustomerPasswordRateLimit(phone: string, ipAddress?: string | null): void {
+  passwordFailureAttempts.delete(getPasswordRateKey(phone, ipAddress));
+}
+
+export function resetAllCustomerPasswordRateLimits(): void {
+  passwordFailureAttempts.clear();
+}
+
+const customerPasswordField = z
+  .string()
+  .trim()
+  .min(4, "PIN or password must be at least 4 characters")
+  .max(72, "Password must be at most 72 characters");
+
+export const registerCustomerPasswordSchema = z.object({
+  phone: z.string().trim().min(10, "Enter a valid 10-digit mobile number").max(20),
+  password: customerPasswordField,
+  fullName: z
+    .string()
+    .trim()
+    .max(120)
+    .optional()
+    .or(z.literal(""))
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+});
+
+export const loginCustomerPasswordSchema = z.object({
+  phone: z.string().trim().min(10, "Enter a valid 10-digit mobile number").max(20),
+  password: z.string().trim().min(1, "Enter your PIN or password").max(72),
+});
+
+export const setCustomerPasswordSchema = z.object({
+  currentPassword: z.string().trim().max(72).optional().or(z.literal("")),
+  newPassword: customerPasswordField,
+});
 
 export const requestOtpSchema = z.object({
   phone: z.string().trim().min(10, "Enter a valid 10-digit mobile number").max(20),
@@ -366,8 +435,206 @@ export async function verifyCustomerOtp(params: {
       phone: account.phone,
       fullName: account.fullName,
       email: account.email,
+      hasPassword: Boolean(account.passwordHash),
     },
   };
+}
+
+export async function registerCustomerWithPassword(params: {
+  slug: string;
+  rawPhone: string;
+  password: string;
+  fullName?: string;
+  guestToken?: string;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+}) {
+  const store = await resolvePublicStoreBySlug(params.slug);
+  if (!store) {
+    throw notFoundError("Online storefront not found or unavailable");
+  }
+
+  const normalizedPhone = normalizeIndianPhone(params.rawPhone);
+  assertCustomerPasswordRateLimit(normalizedPhone, params.ipAddress);
+
+  const existing = await prisma.customerAccount.findUnique({
+    where: { phone: normalizedPhone },
+    select: { id: true, passwordHash: true, isActive: true },
+  });
+
+  if (existing) {
+    if (!existing.isActive) {
+      throw forbiddenError("Customer account is disabled");
+    }
+    throw conflictError(
+      "CONFLICT",
+      existing.passwordHash
+        ? "An account with this mobile number already exists. Please sign in instead."
+        : "This mobile number already has an account. Sign in with OTP to set a PIN or password.",
+    );
+  }
+
+  const passwordHash = await hashPassword(params.password);
+  const rawToken = randomBytes(32).toString("base64url");
+  const tokenHash = hashCustomerSessionToken(rawToken);
+  const expiresAt = new Date(Date.now() + getCustomerSessionTtlMs());
+
+  const account = await prisma.$transaction(async (tx) => {
+    const created = await tx.customerAccount.create({
+      data: {
+        phone: normalizedPhone,
+        passwordHash,
+        fullName: params.fullName ?? null,
+        isActive: true,
+        lastLoginAt: new Date(),
+      },
+    });
+    await tx.customerSession.create({
+      data: {
+        customerAccountId: created.id,
+        tokenHash,
+        expiresAt,
+        ipAddress: params.ipAddress ?? null,
+        userAgent: params.userAgent ?? null,
+      },
+    });
+    return created;
+  });
+
+  if (params.guestToken) {
+    await withTenantTx({ tenantId: store.tenantId, storeId: store.storeId }, async (tx) => {
+      await mergeGuestCartInTx(tx, {
+        tenantId: store.tenantId,
+        storeId: store.storeId,
+        customerAccountId: account.id,
+        guestToken: params.guestToken!,
+      });
+    });
+  }
+
+  return {
+    rawToken,
+    expiresAt,
+    customerAccount: {
+      id: account.id,
+      phone: account.phone,
+      fullName: account.fullName,
+      email: account.email,
+      hasPassword: true,
+    },
+  };
+}
+
+export async function loginCustomerWithPassword(params: {
+  slug: string;
+  rawPhone: string;
+  password: string;
+  guestToken?: string;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+}) {
+  const store = await resolvePublicStoreBySlug(params.slug);
+  if (!store) {
+    throw notFoundError("Online storefront not found or unavailable");
+  }
+
+  const normalizedPhone = normalizeIndianPhone(params.rawPhone);
+  assertCustomerPasswordRateLimit(normalizedPhone, params.ipAddress);
+
+  const account = await prisma.customerAccount.findUnique({
+    where: { phone: normalizedPhone },
+  });
+
+  if (!account || !account.passwordHash) {
+    await verifyDummyPassword(params.password);
+    recordCustomerPasswordFailure(normalizedPhone, params.ipAddress);
+    throw unauthenticatedError("Invalid mobile number or PIN/password");
+  }
+
+  if (!account.isActive) {
+    throw forbiddenError("Customer account is disabled");
+  }
+
+  const isMatch = await verifyPassword(account.passwordHash, params.password);
+  if (!isMatch) {
+    recordCustomerPasswordFailure(normalizedPhone, params.ipAddress);
+    throw unauthenticatedError("Invalid mobile number or PIN/password");
+  }
+
+  clearCustomerPasswordRateLimit(normalizedPhone, params.ipAddress);
+
+  const rawToken = randomBytes(32).toString("base64url");
+  const tokenHash = hashCustomerSessionToken(rawToken);
+  const expiresAt = new Date(Date.now() + getCustomerSessionTtlMs());
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.customerAccount.update({
+      where: { id: account.id },
+      data: { lastLoginAt: new Date() },
+    });
+    await tx.customerSession.create({
+      data: {
+        customerAccountId: saved.id,
+        tokenHash,
+        expiresAt,
+        ipAddress: params.ipAddress ?? null,
+        userAgent: params.userAgent ?? null,
+      },
+    });
+    return saved;
+  });
+
+  if (params.guestToken) {
+    await withTenantTx({ tenantId: store.tenantId, storeId: store.storeId }, async (tx) => {
+      await mergeGuestCartInTx(tx, {
+        tenantId: store.tenantId,
+        storeId: store.storeId,
+        customerAccountId: updated.id,
+        guestToken: params.guestToken!,
+      });
+    });
+  }
+
+  return {
+    rawToken,
+    expiresAt,
+    customerAccount: {
+      id: updated.id,
+      phone: updated.phone,
+      fullName: updated.fullName,
+      email: updated.email,
+      hasPassword: true,
+    },
+  };
+}
+
+export async function setCustomerPassword(params: {
+  customerAccountId: string;
+  currentPassword?: string;
+  newPassword: string;
+}) {
+  const account = await prisma.customerAccount.findUnique({
+    where: { id: params.customerAccountId },
+    select: { id: true, passwordHash: true, isActive: true },
+  });
+  if (!account || !account.isActive) {
+    throw forbiddenError("Customer account is unavailable");
+  }
+  if (account.passwordHash) {
+    if (!params.currentPassword) {
+      throw validationError("Enter your current PIN or password to change it");
+    }
+    const ok = await verifyPassword(account.passwordHash, params.currentPassword);
+    if (!ok) {
+      throw unauthenticatedError("Current PIN or password is incorrect");
+    }
+  }
+  const passwordHash = await hashPassword(params.newPassword);
+  await prisma.customerAccount.update({
+    where: { id: account.id },
+    data: { passwordHash },
+  });
+  return { hasPassword: true };
 }
 
 export async function getCustomerContextFromToken(
@@ -393,6 +660,7 @@ export async function getCustomerContextFromToken(
     phone: session.customerAccount.phone,
     fullName: session.customerAccount.fullName,
     email: session.customerAccount.email,
+    hasPassword: Boolean(session.customerAccount.passwordHash),
   };
 }
 

@@ -28,6 +28,7 @@ interface CustomerProfileView {
   phone: string;
   fullName: string | null;
   email: string | null;
+  hasPassword?: boolean;
 }
 
 const EMPTY_ADDRESS_FORM = {
@@ -58,6 +59,16 @@ export function StorefrontAccountClient({
 
   const [account, setAccount] = React.useState<CustomerProfileView | null>(initialAccount);
   const [addresses, setAddresses] = React.useState<CustomerAddressDto[]>(initialAddresses);
+
+  // Auth mode: default to ₹0 Phone + PIN/Password (works on Vercel without SMS)
+  const [authMode, setAuthMode] = React.useState<"login" | "register" | "otp">("login");
+  const [passwordInput, setPasswordInput] = React.useState("");
+  const [pwBusy, setPwBusy] = React.useState(false);
+
+  // Logged-in Set/Change PIN or Password state
+  const [currentPin, setCurrentPin] = React.useState("");
+  const [newPin, setNewPin] = React.useState("");
+  const [pinUpdateBusy, setPinUpdateBusy] = React.useState(false);
 
   // OTP Login State
   const [phoneInput, setPhoneInput] = React.useState("");
@@ -91,6 +102,95 @@ export function StorefrontAccountClient({
     if (res.ok) {
       const json = await res.json();
       setAddresses(json.data.items ?? []);
+    }
+  }
+
+  async function handlePasswordAuth(e: React.FormEvent, mode: "login" | "register") {
+    e.preventDefault();
+    setPwBusy(true);
+    try {
+      const endpoint =
+        mode === "register"
+          ? `/api/public/store/${store.slug}/auth/password/register`
+          : `/api/public/store/${store.slug}/auth/password/login`;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          phone: phoneInput,
+          password: passwordInput,
+          ...(mode === "register" && signupName.trim() ? { fullName: signupName.trim() } : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        toast({
+          title: mode === "register" ? "Could not create account" : "Sign-in failed",
+          description: json?.error?.message ?? "Please check your mobile number and PIN/password.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      const signedIn: CustomerProfileView = json.data.customerAccount;
+      setAccount(signedIn);
+      setFullName(signedIn.fullName ?? "");
+      setEmail(signedIn.email ?? "");
+      setPasswordInput("");
+      setAddrForm((prev) => ({
+        ...prev,
+        recipientName: prev.recipientName || signedIn.fullName || "",
+        phone: prev.phone || signedIn.phone.slice(-10),
+      }));
+
+      await refreshAddresses();
+      toast({
+        title: mode === "register" ? "Account created" : "Signed in",
+        description: "Your shopping profile is ready.",
+      });
+
+      if (nextPath && nextPath.startsWith(`/store/${store.slug}`)) {
+        router.push(nextPath);
+      }
+      router.refresh();
+    } catch {
+      toast({
+        title: "Network error",
+        description: "Unable to sign in right now.",
+        variant: "destructive",
+      });
+    } finally {
+      setPwBusy(false);
+    }
+  }
+
+  async function handleUpdatePin(e: React.FormEvent) {
+    e.preventDefault();
+    setPinUpdateBusy(true);
+    try {
+      const res = await fetch(`/api/public/store/${store.slug}/auth/password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: currentPin || undefined,
+          newPassword: newPin,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        toast({
+          title: "Could not update PIN / password",
+          description: json?.error?.message ?? "Please check your inputs.",
+          variant: "destructive",
+        });
+        return;
+      }
+      setAccount((prev) => (prev ? { ...prev, hasPassword: true } : prev));
+      setCurrentPin("");
+      setNewPin("");
+      toast({ title: "PIN / password saved" });
+    } finally {
+      setPinUpdateBusy(false);
     }
   }
 
@@ -356,14 +456,123 @@ export function StorefrontAccountClient({
               <KeyRound className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <h1 className="text-lg font-bold text-[#172B4D]">Sign in with Mobile OTP</h1>
+              <h1 className="text-lg font-bold text-[#172B4D]">
+                {authMode === "register"
+                  ? "Create Customer Account"
+                  : authMode === "otp"
+                    ? "Sign in with Mobile OTP"
+                    : "Sign in to Your Account"}
+              </h1>
               <p className="text-xs text-slate-600">
-                Quick passwordless sign-in for {store.name}
+                Quick shopping access for {store.name}
               </p>
             </div>
           </div>
 
-          {!challengeId ? (
+          <div className="mt-4 grid grid-cols-3 gap-1 rounded-xl bg-[#F4F7FA] p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setAuthMode("login")}
+              className={`min-h-[36px] rounded-lg transition-colors ${
+                authMode === "login"
+                  ? "bg-white text-[#172B4D] shadow-2xs"
+                  : "text-slate-600 hover:text-[#172B4D]"
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuthMode("register")}
+              className={`min-h-[36px] rounded-lg transition-colors ${
+                authMode === "register"
+                  ? "bg-white text-[#172B4D] shadow-2xs"
+                  : "text-slate-600 hover:text-[#172B4D]"
+              }`}
+            >
+              New User
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuthMode("otp")}
+              className={`min-h-[36px] rounded-lg transition-colors ${
+                authMode === "otp"
+                  ? "bg-white text-[#172B4D] shadow-2xs"
+                  : "text-slate-600 hover:text-[#172B4D]"
+              }`}
+            >
+              OTP
+            </button>
+          </div>
+
+          {authMode !== "otp" ? (
+            <form
+              onSubmit={(e) => void handlePasswordAuth(e, authMode)}
+              className="mt-5 space-y-4"
+            >
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[#172B4D]">
+                  10-Digit Mobile Number
+                </label>
+                <div className="flex items-center rounded-lg border border-slate-200 bg-white px-3 focus-within:border-[#16B8A6]">
+                  <span className="mr-2 text-sm font-semibold text-slate-500">+91</span>
+                  <Input
+                    type="tel"
+                    inputMode="numeric"
+                    required
+                    value={phoneInput}
+                    onChange={(e) => setPhoneInput(e.target.value)}
+                    placeholder="9876543210"
+                    className="h-11 border-0 px-0 shadow-none focus-visible:ring-0"
+                  />
+                </div>
+              </div>
+
+              {authMode === "register" ? (
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#172B4D]">
+                    Your Name
+                  </label>
+                  <Input
+                    type="text"
+                    value={signupName}
+                    onChange={(e) => setSignupName(e.target.value)}
+                    placeholder="e.g., Priya Sharma"
+                    className="h-11"
+                  />
+                </div>
+              ) : null}
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[#172B4D]">
+                  {authMode === "register" ? "Create 4-Digit PIN or Password" : "4-Digit PIN or Password"}
+                </label>
+                <Input
+                  type="password"
+                  required
+                  minLength={authMode === "register" ? 4 : 1}
+                  maxLength={72}
+                  autoComplete={authMode === "register" ? "new-password" : "current-password"}
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder={authMode === "register" ? "At least 4 digits / characters" : "Enter your PIN or password"}
+                  className="h-11"
+                />
+              </div>
+
+              <Button
+                type="submit"
+                disabled={pwBusy}
+                className="min-h-[44px] w-full bg-[#16B8A6] font-semibold text-white hover:bg-[#139c8d]"
+              >
+                {pwBusy
+                  ? "Please wait..."
+                  : authMode === "register"
+                    ? "Create Account & Continue"
+                    : "Sign In & Continue"}
+              </Button>
+            </form>
+          ) : !challengeId ? (
             <form onSubmit={handleRequestOtp} className="mt-5 space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[#172B4D]">
@@ -554,6 +763,56 @@ export function StorefrontAccountClient({
                   className="min-h-[40px] w-full bg-[#172B4D] text-white hover:bg-[#10203b]"
                 >
                   {profileBusy ? "Saving..." : "Save Profile"}
+                </Button>
+              </div>
+            </form>
+
+            <form
+              onSubmit={(e) => void handleUpdatePin(e)}
+              className="mt-4 grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-3"
+            >
+              {account.hasPassword ? (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#172B4D]">
+                    Current PIN / Password
+                  </label>
+                  <Input
+                    type="password"
+                    required
+                    value={currentPin}
+                    onChange={(e) => setCurrentPin(e.target.value)}
+                    placeholder="Current PIN"
+                    className="h-10"
+                  />
+                </div>
+              ) : null}
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#172B4D]">
+                  {account.hasPassword ? "New PIN / Password" : "Set 4-Digit PIN / Password"}
+                </label>
+                <Input
+                  type="password"
+                  required
+                  minLength={4}
+                  maxLength={72}
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value)}
+                  placeholder="Min 4 digits / chars"
+                  className="h-10"
+                />
+              </div>
+              <div className="flex items-end">
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={pinUpdateBusy}
+                  className="min-h-[40px] w-full border-[#16B8A6] text-[#0e7c70] hover:bg-[#16B8A6]/10"
+                >
+                  {pinUpdateBusy
+                    ? "Saving..."
+                    : account.hasPassword
+                      ? "Update PIN / Password"
+                      : "Save PIN / Password"}
                 </Button>
               </div>
             </form>

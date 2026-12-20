@@ -52,6 +52,7 @@ export default async function StorefrontAccountPage({
                 phone: ssrContext.customer.phone,
                 fullName: ssrContext.customer.fullName,
                 email: ssrContext.customer.email,
+                hasPassword: ssrContext.customer.hasPassword,
               }
             : null
         }
