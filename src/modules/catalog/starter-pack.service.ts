@@ -212,7 +212,7 @@ export async function importStarterPackProducts(params: {
           allowMixedDomainConversion: false,
           trackBatches: false,
           trackExpiry: false,
-          imageUrl: null,
+          imageUrl: `/starter-products/${def.code.toLowerCase()}.jpg`,
           onlineVisible: true,
           onlineDescription: def.onlineDescription ?? null,
           maxOrderQty: null,
