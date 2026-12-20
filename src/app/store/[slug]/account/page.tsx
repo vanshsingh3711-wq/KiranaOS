@@ -58,6 +58,10 @@ export default async function StorefrontAccountPage({
         }
         initialAddresses={initialAddresses}
         nextPath={sp.next ?? null}
+        otpEnabled={
+          Boolean(process.env.OTP_PROVIDER_URL?.trim()) ||
+          process.env.ENABLE_DEV_OTP_PREVIEW === "true"
+        }
       />
       <StorefrontCartBar storeSlug={overview.store.slug} initialCart={ssrContext.cart} />
     </div>

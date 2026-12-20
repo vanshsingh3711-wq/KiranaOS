@@ -48,11 +48,13 @@ export function StorefrontAccountClient({
   initialAccount,
   initialAddresses,
   nextPath,
+  otpEnabled = true,
 }: {
   store: PublicStoreDto;
   initialAccount: CustomerProfileView | null;
   initialAddresses: CustomerAddressDto[];
   nextPath?: string | null;
+  otpEnabled?: boolean;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -469,7 +471,9 @@ export function StorefrontAccountClient({
             </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-3 gap-1 rounded-xl bg-[#F4F7FA] p-1 text-xs font-semibold">
+          <div
+            className={`mt-4 grid ${otpEnabled ? "grid-cols-3" : "grid-cols-2"} gap-1 rounded-xl bg-[#F4F7FA] p-1 text-xs font-semibold`}
+          >
             <button
               type="button"
               onClick={() => setAuthMode("login")}
@@ -492,22 +496,24 @@ export function StorefrontAccountClient({
             >
               New User
             </button>
-            <button
-              type="button"
-              onClick={() => setAuthMode("otp")}
-              className={`min-h-[36px] rounded-lg transition-colors ${
-                authMode === "otp"
-                  ? "bg-white text-[#172B4D] shadow-2xs"
-                  : "text-slate-600 hover:text-[#172B4D]"
-              }`}
-            >
-              OTP
-            </button>
+            {otpEnabled ? (
+              <button
+                type="button"
+                onClick={() => setAuthMode("otp")}
+                className={`min-h-[36px] rounded-lg transition-colors ${
+                  authMode === "otp"
+                    ? "bg-white text-[#172B4D] shadow-2xs"
+                    : "text-slate-600 hover:text-[#172B4D]"
+                }`}
+              >
+                OTP
+              </button>
+            ) : null}
           </div>
 
-          {authMode !== "otp" ? (
+          {!otpEnabled || authMode !== "otp" ? (
             <form
-              onSubmit={(e) => void handlePasswordAuth(e, authMode)}
+              onSubmit={(e) => void handlePasswordAuth(e, authMode === "register" ? "register" : "login")}
               className="mt-5 space-y-4"
             >
               <div>
