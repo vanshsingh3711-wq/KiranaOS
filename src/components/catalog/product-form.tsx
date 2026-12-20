@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Lock, Plus, ScanBarcode, Trash2 } from "lucide-react";
+import { ArrowLeft, Lock, Plus, ScanBarcode, Trash2, Wand2 } from "lucide-react";
 import { BarcodeScannerDialog } from "@/components/shared/barcode-scanner-dialog";
 import { ErrorBanner } from "@/components/shared/error-banner";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +13,10 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useLocale } from "@/i18n/locale-provider";
 import { normalizeScannedBarcode } from "@/lib/barcode-scanner";
+import {
+  generateInternalBarcode,
+  generateProductSku,
+} from "@/modules/catalog/product-code-gen";
 import type { CategoryDto } from "@/modules/catalog/category.service";
 import type { ProductDto } from "@/modules/catalog/product.queries";
 import { advanceWedgeScannerBuffer } from "@/modules/quick-entry/rush-helpers";
@@ -394,10 +398,18 @@ export function ProductForm({
       </div>
 
       {categories.length === 0 ? (
-        <ErrorBanner
-          title="Category Required"
-          message="Create at least one product category before adding products."
-        />
+        <div className="space-y-2">
+          <ErrorBanner
+            title="Category Required"
+            message="Create at least one product category before adding products."
+          />
+          <Button asChild variant="outline" size="sm">
+            <Link href="/products/categories">
+              <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              Create Category
+            </Link>
+          </Button>
+        </div>
       ) : null}
 
       <form onSubmit={handleSubmit} className="space-y-6">
@@ -455,20 +467,32 @@ export function ProductForm({
 
             <div className="space-y-1.5">
               <label htmlFor="prod-sku" className="text-xs font-semibold text-navy">
-                SKU *
+                SKU {isEdit ? "*" : "(auto if blank)"}
               </label>
-              <Input
-                id="prod-sku"
-                value={sku}
-                onChange={(e) => setSku(e.target.value.toUpperCase())}
-                required
-                placeholder="DAL-TOOR-01"
-              />
+              <div className="flex gap-2">
+                <Input
+                  id="prod-sku"
+                  value={sku}
+                  onChange={(e) => setSku(e.target.value.toUpperCase())}
+                  required={isEdit}
+                  placeholder={isEdit ? "DAL-TOOR-01" : "Leave blank to auto-generate"}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setSku(generateProductSku(name))}
+                  title="Auto-generate SKU"
+                  className="shrink-0 text-navy"
+                >
+                  <Wand2 className="mr-1.5 h-4 w-4 text-[#16B8A6]" aria-hidden="true" />
+                  Auto
+                </Button>
+              </div>
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="prod-barcode" className="text-xs font-semibold text-navy">
-                Barcode
+                Barcode {isEdit ? "(optional)" : "(auto if blank)"}
               </label>
               <div className="flex gap-2">
                 <Input
@@ -484,8 +508,21 @@ export function ProductForm({
                       void applyPrimaryBarcode(e.currentTarget.value);
                     }
                   }}
-                  placeholder="Scan with gun or type 8901058000123"
+                  placeholder="Leave blank to auto-generate, or scan packet"
                 />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setBarcode(generateInternalBarcode());
+                    setExistingMatchProduct(null);
+                  }}
+                  title="Auto-generate Store Barcode (EAN-13)"
+                  className="shrink-0 text-navy"
+                >
+                  <Wand2 className="mr-1.5 h-4 w-4 text-[#16B8A6]" aria-hidden="true" />
+                  Auto
+                </Button>
                 <Button
                   type="button"
                   variant="outline"
@@ -497,6 +534,10 @@ export function ProductForm({
                   Scan
                 </Button>
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                No packet barcode? Leave blank (or tap Auto) — KiranaOS generates a unique store
+                barcode for label printing.
+              </p>
               {existingMatchProduct ? (
                 <p className="text-xs text-amber-700">
                   Already assigned to <strong>{existingMatchProduct.name}</strong> ({existingMatchProduct.sku}).{" "}

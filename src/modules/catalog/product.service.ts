@@ -1,5 +1,9 @@
 import { MeasurementType, Prisma } from "@prisma/client";
 import { recordAuditLog } from "@/modules/audit/audit.service";
+import {
+  generateInternalBarcode,
+  generateProductSku,
+} from "@/modules/catalog/product-code-gen";
 import type { CreateProductInput, UpdateProductInput } from "@/modules/catalog/product.schema";
 import { mapProductDto, type ProductDto } from "@/modules/catalog/product.queries";
 import {
@@ -102,6 +106,47 @@ async function assertBarcodesUniqueInStore(
   }
 }
 
+async function allocateUniqueInternalBarcode(
+  tx: DbTransactionClient,
+  storeId: string,
+): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = generateInternalBarcode();
+    const [existingProd, existingUnit] = await Promise.all([
+      tx.product.findFirst({
+        where: { storeId, barcode: candidate },
+        select: { id: true },
+      }),
+      tx.productUnit.findFirst({
+        where: { storeId, unitBarcode: candidate },
+        select: { id: true },
+      }),
+    ]);
+    if (!existingProd && !existingUnit) {
+      return candidate;
+    }
+  }
+  return generateInternalBarcode();
+}
+
+async function allocateUniqueSku(
+  tx: DbTransactionClient,
+  storeId: string,
+  productName: string,
+): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = generateProductSku(productName);
+    const existing = await tx.product.findFirst({
+      where: { storeId, sku: candidate },
+      select: { id: true },
+    });
+    if (!existing) {
+      return candidate;
+    }
+  }
+  return `ITEM-${Date.now().toString(36).toUpperCase()}`;
+}
+
 /**
  * Checks whether immutable StockMovement entries exist for a product before
  * allowing base unit changes.
@@ -181,10 +226,20 @@ export async function createProduct(params: {
           const resolvedIsLoose =
             input.isLoose ?? (resolvedDomain === "MASS" || resolvedDomain === "VOLUME");
 
+          const resolvedSku =
+            input.sku && input.sku.trim().length > 0
+              ? input.sku.trim().toUpperCase()
+              : await allocateUniqueSku(tx, storeId, input.name);
+
+          const resolvedBarcode =
+            input.barcode && input.barcode.trim().length > 0
+              ? input.barcode.trim()
+              : await allocateUniqueInternalBarcode(tx, storeId);
+
           await assertBarcodesUniqueInStore(
             tx,
             storeId,
-            input.barcode ?? null,
+            resolvedBarcode,
             unitRows.flatMap((u) => (u.unitBarcode ? [u.unitBarcode] : [])),
           );
 
@@ -196,8 +251,8 @@ export async function createProduct(params: {
               name: input.name,
               brand: input.brand ?? null,
               searchAliases: input.searchAliases ?? null,
-              sku: input.sku,
-              barcode: input.barcode ?? null,
+              sku: resolvedSku,
+              barcode: resolvedBarcode,
               hsnCode: input.hsnCode ?? null,
               baseUnitId: input.baseUnitId,
               defaultPurchaseUnitId: input.defaultPurchaseUnitId,
@@ -344,7 +399,10 @@ export async function updateProduct(params: {
           name: input.name,
           brand: input.brand ?? null,
           searchAliases: input.searchAliases ?? null,
-          sku: input.sku,
+          sku:
+            input.sku && input.sku.trim().length > 0
+              ? input.sku.trim().toUpperCase()
+              : existing.sku,
           barcode: input.barcode ?? null,
           hsnCode: input.hsnCode ?? null,
           baseUnitId: input.baseUnitId,

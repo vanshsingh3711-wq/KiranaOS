@@ -62,8 +62,12 @@ export const createProductSchema = z.object({
     .string()
     .trim()
     .toUpperCase()
-    .min(2, "SKU must be at least 2 characters")
-    .max(64),
+    .max(64)
+    .optional()
+    .default("")
+    .refine((v) => v === "" || v.length >= 2, {
+      message: "SKU must be at least 2 characters (or leave blank to auto-generate)",
+    }),
   barcode: optionalTrimmed(64),
   hsnCode: optionalTrimmed(16),
   baseUnitId: z.string().uuid(),
