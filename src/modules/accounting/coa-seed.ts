@@ -83,6 +83,17 @@ export const DEFAULT_EXPENSE_CATEGORIES: ReadonlyArray<{ code: string; name: str
   { code: "OTHER", name: "Miscellaneous / Other" },
 ];
 
+export const DEFAULT_PRODUCT_CATEGORIES: ReadonlyArray<{ name: string; slug: string }> = [
+  { name: "Atta, Rice & Dal", slug: "atta-rice-dal" },
+  { name: "Dairy & Bread", slug: "dairy-bread" },
+  { name: "Oil & Ghee", slug: "oil-ghee" },
+  { name: "Spices & Masala", slug: "spices-masala" },
+  { name: "Biscuits & Snacks", slug: "biscuits-snacks" },
+  { name: "Tea, Coffee & Drinks", slug: "tea-coffee-drinks" },
+  { name: "Personal Care", slug: "personal-care" },
+  { name: "Household & Cleaning", slug: "household-cleaning" },
+];
+
 export const DEFAULT_UNITS: ReadonlyArray<{
   code: string;
   name: string;
@@ -144,6 +155,17 @@ export async function seedStoreDefaults(tx: DbTransactionClient, storeId: string
       symbol: unit.symbol,
       isDiscrete: unit.isDiscrete,
       measurementType: unit.measurementType,
+    })),
+    skipDuplicates: true,
+  });
+
+  // Seed default Indian kirana product categories so new stores never hit an empty dropdown
+  await tx.category.createMany({
+    data: DEFAULT_PRODUCT_CATEGORIES.map((cat) => ({
+      storeId,
+      name: cat.name,
+      slug: cat.slug,
+      isActive: true,
     })),
     skipDuplicates: true,
   });

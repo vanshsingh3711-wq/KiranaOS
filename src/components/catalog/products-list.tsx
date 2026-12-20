@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Barcode, FolderTree, Package, Plus, Search } from "lucide-react";
+import { Barcode, FolderTree, Package, Plus, Search, Sparkles } from "lucide-react";
 import { EmptyState } from "@/components/shared/empty-state";
 import { MoneyDisplay } from "@/components/shared/money-display";
 import { Badge } from "@/components/ui/badge";
@@ -100,12 +100,24 @@ export function ProductsList({
             </Link>
           </Button>
           {canWrite ? (
-            <Button asChild>
-              <Link href="/products/new">
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>{t.catalog.newProduct}</span>
-              </Link>
-            </Button>
+            <>
+              <Button
+                asChild
+                variant="outline"
+                className="border-[#16B8A6]/50 text-navy hover:bg-[#16B8A6]/10"
+              >
+                <Link href="/products/starter-pack">
+                  <Sparkles className="h-4 w-4 text-[#16B8A6]" aria-hidden="true" />
+                  <span>Starter Pack</span>
+                </Link>
+              </Button>
+              <Button asChild>
+                <Link href="/products/new">
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>{t.catalog.newProduct}</span>
+                </Link>
+              </Button>
+            </>
           ) : null}
         </div>
       </div>

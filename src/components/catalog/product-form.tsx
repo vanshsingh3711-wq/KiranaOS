@@ -144,6 +144,10 @@ export function ProductForm({
     lastTime: 0,
   });
 
+  const [lookingUpBarcode, setLookingUpBarcode] = React.useState(false);
+  const nameInputRef = React.useRef<HTMLInputElement | null>(null);
+  const saveAndAddNextRef = React.useRef(false);
+
   const applyPrimaryBarcode = React.useCallback(
     async (rawCode: string) => {
       const code = normalizeScannedBarcode(rawCode);
@@ -151,6 +155,7 @@ export function ProductForm({
       setBarcode(code);
       setExistingMatchProduct(null);
       if (!isEdit && code.length >= 3) {
+        setLookingUpBarcode(true);
         try {
           const res = await fetch(`/api/v1/products/lookup?q=${encodeURIComponent(code)}`, {
             cache: "no-store",
@@ -166,13 +171,60 @@ export function ProductForm({
             });
             return;
           }
+
+          // Not in store yet: auto-fill details from Kirana master catalog / Open Food Facts
+          if (code.length >= 6) {
+            const extRes = await fetch(
+              `/api/v1/products/barcode-lookup?barcode=${encodeURIComponent(code)}`,
+              { cache: "no-store" },
+            );
+            const extJson = (await extRes.json()) as {
+              ok?: boolean;
+              data?: {
+                found?: boolean;
+                match?: {
+                  source: string;
+                  name: string;
+                  brand: string | null;
+                  categoryHint: string | null;
+                  hsnCode: string | null;
+                  gstRate: number | null;
+                  mrp: number | null;
+                  imageUrl: string | null;
+                } | null;
+              };
+            };
+            const hit = extJson.data?.match;
+            if (extRes.ok && extJson.ok && hit) {
+              if (!name.trim()) setName(hit.name);
+              if (!brand.trim() && hit.brand) setBrand(hit.brand);
+              if (hit.hsnCode && !hsnCode.trim()) setHsnCode(hit.hsnCode);
+              if (hit.gstRate !== null && gstRate === "0.00") {
+                setGstRate(hit.gstRate.toFixed(2));
+              }
+              if (hit.mrp !== null && !mrp.trim()) setMrp(String(hit.mrp));
+              if (hit.categoryHint) {
+                const catMatch = categories.find(
+                  (c) => c.name.toLowerCase() === hit.categoryHint!.toLowerCase(),
+                );
+                if (catMatch) setCategoryId(catMatch.id);
+              }
+              toast({
+                title: "Product details auto-filled!",
+                description: `${hit.name} (${hit.source === "open_food_facts" ? "Open Food Facts" : "KiranaOS Catalog"}). Enter selling price & save.`,
+              });
+              return;
+            }
+          }
         } catch {
           // ignore lookup failure
+        } finally {
+          setLookingUpBarcode(false);
         }
       }
       toast({ title: "Barcode captured", description: code });
     },
-    [isEdit, toast],
+    [isEdit, toast, name, brand, hsnCode, gstRate, mrp, categories],
   );
 
   React.useEffect(() => {
@@ -373,6 +425,22 @@ export function ProductForm({
       }
 
       toast({ title: isEdit ? "Product updated" : "Product created" });
+      if (!isEdit && saveAndAddNextRef.current) {
+        saveAndAddNextRef.current = false;
+        setName("");
+        setSku("");
+        setBarcode("");
+        setSearchAliases("");
+        setSellingPrice("");
+        setMrp("");
+        setPurchasePrice("0");
+        setImageUrl("");
+        setOnlineDescription("");
+        setExistingMatchProduct(null);
+        router.refresh();
+        window.setTimeout(() => nameInputRef.current?.focus(), 60);
+        return;
+      }
       router.push("/products");
       router.refresh();
     } catch {
@@ -426,6 +494,7 @@ export function ProductForm({
                 Product Name *
               </label>
               <Input
+                ref={nameInputRef}
                 id="prod-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -535,8 +604,9 @@ export function ProductForm({
                 </Button>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                No packet barcode? Leave blank (or tap Auto) — KiranaOS generates a unique store
-                barcode for label printing.
+                {lookingUpBarcode
+                  ? "Looking up product details..."
+                  : "Scan a packet barcode to auto-fill name & brand — or leave blank to auto-generate a store barcode."}
               </p>
               {existingMatchProduct ? (
                 <p className="text-xs text-amber-700">
@@ -1110,11 +1180,29 @@ export function ProductForm({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
               <Button asChild variant="outline">
                 <Link href="/products">Cancel</Link>
               </Button>
-              <Button type="submit" disabled={submitting || categories.length === 0}>
+              {!isEdit ? (
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={submitting || categories.length === 0}
+                  onClick={() => {
+                    saveAndAddNextRef.current = true;
+                  }}
+                >
+                  Save &amp; Add Next
+                </Button>
+              ) : null}
+              <Button
+                type="submit"
+                disabled={submitting || categories.length === 0}
+                onClick={() => {
+                  saveAndAddNextRef.current = false;
+                }}
+              >
                 {submitting ? t.catalog.savingProduct : t.catalog.saveProduct}
               </Button>
             </div>

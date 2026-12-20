@@ -253,7 +253,9 @@ describe("Phase 2 live PostgreSQL integration (Categories, Units, Products, Cost
       makeRequest("http://localhost:3000/api/v1/categories", "GET", { cookie: cashierCookie }),
     );
     const activeJson = (await activeListRes.json()) as { data: Array<{ id: string }> };
-    expect(activeJson.data.map((c) => c.id)).toEqual([rootId]);
+    const activeIds = activeJson.data.map((c) => c.id);
+    expect(activeIds).toContain(rootId);
+    expect(activeIds).not.toContain(subId);
 
     const allListRes = await getCategoriesRoute(
       makeRequest("http://localhost:3000/api/v1/categories?includeInactive=true", "GET", {
@@ -261,7 +263,10 @@ describe("Phase 2 live PostgreSQL integration (Categories, Units, Products, Cost
       }),
     );
     const allJson = (await allListRes.json()) as { data: Array<{ id: string }> };
-    expect(allJson.data).toHaveLength(2);
+    const allIds = allJson.data.map((c) => c.id);
+    expect(allIds).toContain(rootId);
+    expect(allIds).toContain(subId);
+    expect(allJson.data.length).toBe(activeJson.data.length + 1);
   });
 
   it("creates multi-unit products idempotently, redacts cost from cashiers, supports POS lookup, and audits edits", async () => {
