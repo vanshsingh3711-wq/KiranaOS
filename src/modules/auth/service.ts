@@ -73,14 +73,33 @@ function buildSlugBase(input: string, fallback: string): string {
   return cleaned.length >= 2 ? cleaned : fallback;
 }
 
+let bootstrapInitializedCacheExpiresAt = 0;
+const BOOTSTRAP_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export async function getBootstrapStatus(): Promise<{
   needsInitialSetup: boolean;
   appName: string;
 }> {
-  const userCount = await prisma.user.count();
+  const appName = process.env.NEXT_PUBLIC_APP_NAME ?? "KiranaOS";
+  const canUseCache =
+    process.env.NODE_ENV === "production" && !process.env.VITEST;
+
+  if (canUseCache && Date.now() < bootstrapInitializedCacheExpiresAt) {
+    return {
+      needsInitialSetup: false,
+      appName,
+    };
+  }
+
+  const firstUser = await prisma.user.findFirst({ select: { id: true } });
+  const needsInitialSetup = !firstUser;
+  if (canUseCache && !needsInitialSetup) {
+    bootstrapInitializedCacheExpiresAt = Date.now() + BOOTSTRAP_CACHE_TTL_MS;
+  }
+
   return {
-    needsInitialSetup: userCount === 0,
-    appName: process.env.NEXT_PUBLIC_APP_NAME ?? "KiranaOS",
+    needsInitialSetup,
+    appName,
   };
 }
 

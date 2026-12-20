@@ -1,7 +1,8 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Store } from "lucide-react";
 import { NAV_ITEMS } from "@/components/layout/nav-config";
 import { useLocale } from "@/i18n/locale-provider";
@@ -22,7 +23,14 @@ export function Sidebar({
   permissions,
 }: SidebarProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const { t } = useLocale();
+  const [pendingState, setPendingState] = React.useState<{
+    href: string;
+    fromPathname: string;
+  } | null>(null);
+  const effectivePathname =
+    pendingState && pendingState.fromPathname === pathname ? pendingState.href : pathname;
 
   const visibleItems = NAV_ITEMS.filter((item) => {
     if (!item.requiredPermission || !permissions) {
@@ -85,8 +93,8 @@ export function Sidebar({
           const label = t.nav[item.key];
           const isActive =
             item.enabled &&
-            (pathname === item.href ||
-              (item.href !== "/" && pathname.startsWith(`${item.href}/`)));
+            (effectivePathname === item.href ||
+              (item.href !== "/" && effectivePathname.startsWith(`${item.href}/`)));
 
           if (!item.enabled) {
             return (
@@ -117,6 +125,14 @@ export function Sidebar({
               key={item.key}
               href={item.href}
               prefetch={false}
+              onMouseEnter={() => router.prefetch(item.href)}
+              onFocus={() => router.prefetch(item.href)}
+              onTouchStart={() => router.prefetch(item.href)}
+              onClick={() => {
+                if (item.href !== pathname) {
+                  setPendingState({ href: item.href, fromPathname: pathname });
+                }
+              }}
               aria-current={isActive ? "page" : undefined}
               title={collapsed ? label : undefined}
               className={cn(

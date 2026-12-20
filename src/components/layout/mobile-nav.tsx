@@ -1,7 +1,8 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { BookOpen, Boxes, LayoutDashboard, Menu, Mic, ShoppingCart, Zap } from "lucide-react";
 import { useLocale } from "@/i18n/locale-provider";
 import { cn } from "@/lib/utils";
@@ -14,7 +15,14 @@ interface MobileNavProps {
 
 export function MobileNav({ permissions, onOpenMore }: MobileNavProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const { t } = useLocale();
+  const [pendingState, setPendingState] = React.useState<{
+    href: string;
+    fromPathname: string;
+  } | null>(null);
+  const activePath =
+    pendingState && pendingState.fromPathname === pathname ? pendingState.href : pathname;
 
   const canSell = !permissions || permissions.includes("pos:sell");
   const canCustomer = !permissions || permissions.includes("customer:read_write");
@@ -25,14 +33,14 @@ export function MobileNav({ permissions, onOpenMore }: MobileNavProps) {
       href: "/",
       label: t.nav.dashboard,
       icon: LayoutDashboard,
-      active: pathname === "/",
+      active: activePath === "/",
     },
     {
       key: "quick",
       href: "/quick-entry",
       label: t.nav.quickEntry,
       icon: Zap,
-      active: pathname === "/quick-entry" || pathname.startsWith("/quick-entry/"),
+      active: activePath === "/quick-entry" || activePath.startsWith("/quick-entry/"),
     },
     canSell
       ? {
@@ -40,14 +48,14 @@ export function MobileNav({ permissions, onOpenMore }: MobileNavProps) {
           href: "/pos",
           label: t.nav.pos,
           icon: ShoppingCart,
-          active: pathname === "/pos" || pathname.startsWith("/pos/"),
+          active: activePath === "/pos" || activePath.startsWith("/pos/"),
         }
       : {
           key: "voice",
           href: "/voice",
           label: t.nav.voice,
           icon: Mic,
-          active: pathname === "/voice" || pathname.startsWith("/voice/"),
+          active: activePath === "/voice" || activePath.startsWith("/voice/"),
         },
     canCustomer
       ? {
@@ -55,14 +63,14 @@ export function MobileNav({ permissions, onOpenMore }: MobileNavProps) {
           href: "/customers",
           label: t.nav.customers.split("&")[0]?.trim() || t.nav.customers,
           icon: BookOpen,
-          active: pathname === "/customers" || pathname.startsWith("/customers/"),
+          active: activePath === "/customers" || activePath.startsWith("/customers/"),
         }
       : {
           key: "inventory",
           href: "/inventory",
           label: t.nav.inventory,
           icon: Boxes,
-          active: pathname === "/inventory" || pathname.startsWith("/inventory/"),
+          active: activePath === "/inventory" || activePath.startsWith("/inventory/"),
         },
   ];
 
@@ -78,6 +86,13 @@ export function MobileNav({ permissions, onOpenMore }: MobileNavProps) {
             key={tab.key}
             href={tab.href}
             prefetch={false}
+            onMouseEnter={() => router.prefetch(tab.href)}
+            onTouchStart={() => router.prefetch(tab.href)}
+            onClick={() => {
+              if (tab.href !== pathname) {
+                setPendingState({ href: tab.href, fromPathname: pathname });
+              }
+            }}
             aria-current={tab.active ? "page" : undefined}
             className={cn(
               "relative flex min-h-[58px] flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16B8A6]",

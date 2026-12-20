@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
+import { cache } from "react";
 import type { LocaleCode, PlanCode, TenantStatus, UserRole } from "@prisma/client";
 import { cookies } from "next/headers";
 import type { NextRequest, NextResponse } from "next/server";
-import { resolveTenantEntitlements } from "@/modules/auth/entitlements";
 import {
   assertPermission,
   getPermissionsForRole,
@@ -115,7 +115,18 @@ export async function getAuthContextFromToken(rawToken: string): Promise<AuthCon
       },
       store: {
         include: {
-          business: true,
+          business: {
+            include: {
+              subscriptions: {
+                orderBy: [{ createdAt: "desc" }],
+                take: 1,
+                select: { status: true },
+              },
+              featureEntitlements: {
+                select: { featureKey: true, enabled: true, limitValue: true },
+              },
+            },
+          },
         },
       },
     },
@@ -153,12 +164,18 @@ export async function getAuthContextFromToken(rawToken: string): Promise<AuthCon
     return null;
   }
 
-  const entitlementSummary = await resolveTenantEntitlements(prisma, tenant.id);
-  if (
-    entitlementSummary.subscriptionStatus === "SUSPENDED" ||
-    entitlementSummary.subscriptionStatus === "CANCELLED"
-  ) {
+  const subscriptionStatus = tenant.subscriptions[0]?.status ?? null;
+  if (subscriptionStatus === "SUSPENDED" || subscriptionStatus === "CANCELLED") {
     return null;
+  }
+
+  const entitlements: string[] = [];
+  const entitlementLimits: Record<string, number | null> = {};
+  for (const row of tenant.featureEntitlements) {
+    if (row.enabled) {
+      entitlements.push(row.featureKey);
+      entitlementLimits[row.featureKey] = row.limitValue;
+    }
   }
 
   const effectiveRole = storeMembership?.roleOverride ?? membership.role;
@@ -174,8 +191,8 @@ export async function getAuthContextFromToken(rawToken: string): Promise<AuthCon
     preferredLocale: session.user.preferredLocale,
     maxDiscountPct: session.user.maxDiscountPct.toFixed(2),
     permissions: getPermissionsForRole(effectiveRole),
-    entitlements: entitlementSummary.entitlements,
-    entitlementLimits: entitlementSummary.entitlementLimits,
+    entitlements,
+    entitlementLimits,
     tenant: {
       id: tenant.id,
       name: tenant.name,
@@ -195,14 +212,14 @@ export async function getAuthContextFromToken(rawToken: string): Promise<AuthCon
   };
 }
 
-export async function getServerAuthContext(): Promise<AuthContext | null> {
+export const getServerAuthContext = cache(async (): Promise<AuthContext | null> => {
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!rawToken) {
     return null;
   }
   return getAuthContextFromToken(rawToken);
-}
+});
 
 export async function requireAuth(request?: NextRequest): Promise<AuthContext> {
   const rawToken = request
